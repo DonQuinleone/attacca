@@ -25,10 +25,11 @@ module Attacca
 
       ground = site.data.dig("attacca", "colours", "light", "ground") || DEFAULT_COLOURS.dig("light", "ground")
       out = File.join(site.dest, Presenter::ART_DIR)
+      cache = site.in_cache_dir("attacca", "art")
       site.collections["releases"].docs.each do |doc|
         release = doc.data["attacca_release"] or next
         source = File.join(site.source, doc.data["artwork"])
-        Artwork.render(source, out, release["slug"].downcase, ground: ground)
+        Artwork.render(source, out, release["slug"].downcase, ground: ground, cache_dir: cache)
       end
     end
 

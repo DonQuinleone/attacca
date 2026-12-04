@@ -60,6 +60,8 @@ bundle exec jekyll serve
 
 Without ImageMagick the build still works, but serves covers at their original size. A local preview may use an `http` address; a production build (`JEKYLL_ENV=production`) needs the site's `https` address in `url`.
 
+Resized covers are cached in `attacca/art` inside Jekyll's cache folder (`.jekyll-cache`, or your `cache_dir`), keyed on the cover's content and the render settings. A build with the same covers renders nothing, even from a fresh checkout. In CI, keep that folder between runs.
+
 ## Release files
 
 One Markdown file per release in `_releases/`. The front matter holds the data; the body is an optional description.

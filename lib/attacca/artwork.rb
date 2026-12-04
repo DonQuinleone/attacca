@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
 require "open3"
 
@@ -34,27 +35,36 @@ module Attacca
       SIZES.to_h { |size| [size, "#{slug}-#{size}.jpg"] }.merge(og: "#{slug}-og.jpg")
     end
 
-    # Writes every derived image for one cover into out_dir. The folder is kept
-    # between builds, so images newer than the source are skipped.
-    def render(source, out_dir, slug, ground:)
-      FileUtils.mkdir_p(out_dir)
+    # Writes every derived image for one cover into out_dir. Each is kept in
+    # cache_dir under a digest of the cover's content and the render arguments,
+    # so a fresh checkout or an empty output folder renders nothing already made.
+    def render(source, out_dir, slug, ground:, cache_dir:)
+      FileUtils.mkdir_p([out_dir, cache_dir])
+      content = Digest::SHA256.file(source).hexdigest
       names(slug).each do |size, name|
-        target = File.join(out_dir, name)
-        next if File.exist?(target) && File.mtime(target) >= File.mtime(source)
-
-        run(size == :og ? og_args(source, target, ground) : square_args(source, target, size))
+        args = size == :og ? og_args(ground) : square_args(size)
+        cached = File.join(cache_dir, "#{Digest::SHA256.hexdigest([content, *args].join("\0"))}.jpg")
+        run([source, *args, cached]) unless File.exist?(cached)
+        publish(cached, File.join(out_dir, name))
       end
     end
 
-    def square_args(source, target, size)
-      [source, "-auto-orient", "-strip", "-resize", "#{size}x#{size}^", "-gravity", "center",
-       "-extent", "#{size}x#{size}", "-quality", QUALITY, target]
+    def square_args(size)
+      ["-auto-orient", "-strip", "-resize", "#{size}x#{size}^", "-gravity", "center",
+       "-extent", "#{size}x#{size}", "-quality", QUALITY]
     end
 
-    def og_args(source, target, ground)
-      [source, "-auto-orient", "-strip", "-resize", "#{OG_HEIGHT}x#{OG_HEIGHT}^", "-gravity", "center",
+    def og_args(ground)
+      ["-auto-orient", "-strip", "-resize", "#{OG_HEIGHT}x#{OG_HEIGHT}^", "-gravity", "center",
        "-extent", "#{OG_HEIGHT}x#{OG_HEIGHT}", "-background", ground, "-extent", "#{OG_WIDTH}x#{OG_HEIGHT}",
-       "-quality", QUALITY, target]
+       "-quality", QUALITY]
+    end
+
+    def publish(cached, target)
+      FileUtils.rm_f(target)
+      FileUtils.ln(cached, target)
+    rescue SystemCallError
+      FileUtils.cp(cached, target)
     end
 
     def run(args)
@@ -64,6 +74,6 @@ module Attacca
       raise ArtworkError, "ImageMagick failed on #{args.first}: #{output.strip}" unless status.success?
     end
 
-    private_class_method :square_args, :og_args, :run
+    private_class_method :square_args, :og_args, :publish, :run
   end
 end

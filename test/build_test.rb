@@ -142,20 +142,77 @@ class BuildTest < Minitest::Test
     assert_match(%r{artwork /artwork/cover.png does not exist}, error.message)
   end
 
-  def test_keeps_resized_artwork_between_builds
-    skip "ImageMagick is not installed" unless Attacca::Artwork.available?
+  module CountRuns
+    class << self
+      attr_accessor :count
+    end
+
+    def run(args)
+      CountRuns.count += 1
+      super
+    end
+  end
+
+  def count_renders
+    CountRuns.count = 0
+    Attacca::Artwork.singleton_class.prepend(CountRuns)
+    yield
+    CountRuns.count
+  end
+
+  def fresh_site
     @dir = Dir.mktmpdir("attacca-build")
     source = File.join(@dir, "src")
     FileUtils.cp_r(FIXTURE, source)
-    config = Jekyll.configuration("source" => source, "destination" => File.join(@dir, "_site"), "quiet" => true)
-    og = File.join(@dir, "_site", "attacca/art/mixedcase-og.jpg")
+    source
+  end
 
-    Jekyll::Site.new(config).process
-    first = File.mtime(og)
-    sleep 1.1
-    Jekyll::Site.new(config).process
+  def process(source, dest)
+    Jekyll::Site.new(Jekyll.configuration("source" => source, "destination" => dest, "quiet" => true)).process
+  end
 
-    assert_equal first, File.mtime(og)
+  def test_renders_nothing_for_artwork_already_cached
+    skip "ImageMagick is not installed" unless Attacca::Artwork.available?
+    source = fresh_site
+
+    assert_equal 3, count_renders { process(source, File.join(@dir, "_site")) }
+    FileUtils.rm_rf(File.join(@dir, "_site"))
+    assert_equal 0, count_renders { process(source, File.join(@dir, "_site")) }
+    assert File.file?(File.join(@dir, "_site/attacca/art/mixedcase-og.jpg"))
+  end
+
+  def test_renders_nothing_after_a_fresh_checkout
+    skip "ImageMagick is not installed" unless Attacca::Artwork.available?
+    source = fresh_site
+    process(source, File.join(@dir, "_site"))
+    moved = File.join(@dir, "checkout")
+    FileUtils.cp_r(source, moved)
+    FileUtils.touch(File.join(moved, "artwork", "cover.png"), mtime: Time.now + 60)
+
+    assert_equal 0, count_renders { process(moved, File.join(@dir, "_site2")) }
+  end
+
+  def test_renders_again_when_the_cover_changes
+    skip "ImageMagick is not installed" unless Attacca::Artwork.available?
+    source = fresh_site
+    process(source, File.join(@dir, "_site"))
+    cover = File.join(source, "artwork", "cover.png")
+    system(Attacca::Artwork.command, cover, "-negate", cover, exception: true)
+
+    assert_equal 3, count_renders { process(source, File.join(@dir, "_site")) }
+  end
+
+  def test_renders_again_when_the_ground_colour_changes
+    skip "ImageMagick is not installed" unless Attacca::Artwork.available?
+    source = fresh_site
+    process(source, File.join(@dir, "_site"))
+    ground = Attacca::DEFAULT_COLOURS.dig("light", "ground")
+    out = File.join(@dir, "art")
+    cache = File.join(@dir, "cache")
+    cover = File.join(source, "artwork", "cover.png")
+
+    assert_equal 3, count_renders { Attacca::Artwork.render(cover, out, "x", ground: ground, cache_dir: cache) }
+    assert_equal 1, count_renders { Attacca::Artwork.render(cover, out, "x", ground: "#123456", cache_dir: cache) }
   end
 
   private
